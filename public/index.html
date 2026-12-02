@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AevumPay — Agentic tUSD8 Stablecoin Escrow</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 18px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+    h1, h2 { margin: 0 0 10px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input { background: #0f172a; border: 1px solid #475569; color: #fff; border-radius: 8px; padding: 8px 10px; }
+    button { background: #38bdf8; color: #0f172a; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+    button.warn { background: #f59e0b; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #334155; }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #0ea5e9; color: #082f49; }
+    .err { color: #fda4af; font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>AevumPay — Agentic <code>tUSD8</code> Stablecoin Payment App</h1>
+      <div id="net-info" style="color:#94a3b8;font-size:13px;">Loading Aevum testnet state...</div>
+    </div>
+
+    <div class="card">
+      <h2>1. Agent Spending Guardrails (ERC-8004 Identity)</h2>
+      <div class="row">
+        <label>Per-Tx Cap (tUSD8): <input id="max-tx" type="number" value="25" style="width:80px" /></label>
+        <label>Daily Cap (tUSD8): <input id="daily-cap" type="number" value="100" style="width:80px" /></label>
+        <button id="save-policy">Update Guardrails</button>
+        <button id="toggle-pause" class="warn">Toggle Pause</button>
+      </div>
+      <div id="policy-status" style="margin-top:10px;font-size:14px;"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Create Agentic <code>tUSD8</code> Escrow Payment</h2>
+      <div class="row">
+        <input id="recipient" placeholder="Recipient 0x... address" style="width:280px" value="0x71C7656EC7ab88b098defB751B7401B5f6d8976F" />
+        <input id="amount" type="number" placeholder="tUSD8" value="12" style="width:90px" />
+        <input id="memo" placeholder="Task / deliverable memo" value="Verified API data audit" style="width:220px" />
+        <button id="create-escrow">Fund Escrow</button>
+      </div>
+      <div id="escrow-err" class="err"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Active Escrows &amp; Verifiable Receipts</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Recipient</th><th>Amount</th><th>Memo</th><th>Status</th><th>Action / Tx</th></tr></thead>
+        <tbody id="escrow-rows"></tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    async function refresh() {
+      const data = await (await fetch('/api/state')).json();
+      document.getElementById('net-info').textContent =
+        `RPC: ${data.network.rpcUrl} | Token: ${data.network.token} | Agent: ${data.policy.agentId}`;
+      document.getElementById('max-tx').value = data.policy.maxPerTxTusd8;
+      document.getElementById('daily-cap').value = data.policy.dailyCapTusd8;
+      document.getElementById('policy-status').textContent =
+        `Spent today: ${data.policy.spentTodayTusd8} / ${data.policy.dailyCapTusd8} tUSD8 | Status: ${data.policy.paused ? 'PAUSED' : 'ACTIVE'}`;
+
+      const tbody = document.getElementById('escrow-rows');
+      tbody.innerHTML = '';
+      for (const e of data.escrows) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><code>${e.id}</code></td>
+          <td><code>${e.recipient.slice(0, 12)}...</code></td>
+          <td>${e.amountTusd8} tUSD8</td>
+          <td>${e.memo}</td>
+          <td><span class="pill">${e.status}</span></td>
+          <td>${e.status === 'funded'
+            ? `<button onclick="releaseEscrow('${e.id}')">Release tUSD8</button>`
+            : `<code>${(e.txHash || '').slice(0, 14)}...</code>`}</td>`;
+        tbody.appendChild(tr);
+      }
+    }
+    window.releaseEscrow = async (id) => {
+      await fetch(`/api/escrows/${id}/release`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      refresh();
+    };
+    document.getElementById('save-policy').onclick = async () => {
+      await fetch('/api/policy', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          maxPerTxTusd8: Number(document.getElementById('max-tx').value),
+          dailyCapTusd8: Number(document.getElementById('daily-cap').value),
+        }),
+      });
+      refresh();
+    };
+    document.getElementById('toggle-pause').onclick = async () => {
+      const data = await (await fetch('/api/state')).json();
+      await fetch('/api/policy', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: !data.policy.paused }),
+      });
+      refresh();
+    };
+    document.getElementById('create-escrow').onclick = async () => {
+      const res = await fetch('/api/escrows', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: document.getElementById('recipient').value,
+          amountTusd8: Number(document.getElementById('amount').value),
+          memo: document.getElementById('memo').value,
+        }),
+      });
+      const out = await res.json();
+      document.getElementById('escrow-err').textContent = out.ok ? '' : out.error;
+      refresh();
+    };
+    refresh();
+  </script>
+</body>
+</html>
